@@ -1,34 +1,25 @@
-FROM lapierre/java-alpine:21 AS build
-LABEL authors="Adrian Lapierre <al@alapierre.io>"
+ARG BASE_IMAGE=lapierre/java-alpine:25
+FROM --platform=$BUILDPLATFORM ${BASE_IMAGE} AS build
+ARG KEYCLOAK_VERSION
+ARG KEYCLOAK_SHA256
 
-ARG KEYCLOAK_VERSION=999.0.0-SNAPSHOT
-ARG KEYCLOAK_DIST=https://github.com/keycloak/keycloak/releases/download/$KEYCLOAK_VERSION/keycloak-$KEYCLOAK_VERSION.tar.gz
+# The build context contains only the distribution verified by fetch.sh.
+COPY keycloak.tar.gz /tmp/keycloak.tar.gz
+RUN echo "$KEYCLOAK_SHA256  /tmp/keycloak.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/keycloak.tar.gz -C /opt \
+    && mv "/opt/keycloak-$KEYCLOAK_VERSION" /opt/keycloak \
+    && mkdir -p /opt/keycloak/data \
+    && chmod -R g+rwX /opt/keycloak
 
-ADD $KEYCLOAK_DIST /tmp/keycloak/
-
-# The next step makes it uniform for local development and upstream built.
-# If it is a local tar archive then it is unpacked, if from remote is just downloaded.
-RUN (cd /tmp/keycloak && \
-    tar -xvf /tmp/keycloak/keycloak-*.tar.gz && \
-    rm /tmp/keycloak/keycloak-*.tar.gz) || true
-
-RUN mv /tmp/keycloak/keycloak-* /opt/keycloak && mkdir -p /opt/keycloak/data
-RUN chmod -R g+rwX /opt/keycloak
-
-FROM lapierre/java-alpine:21
+FROM ${BASE_IMAGE}
+LABEL org.opencontainers.image.authors="Adrian Lapierre <al@alapierre.io>"
 ENV LANG=en_US.UTF-8
 
-RUN apk add --update --no-cache bash tzdata
-RUN apk add --no-cache -u expat --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main
+RUN apk add --no-cache --upgrade bash tzdata expat \
+    && echo "keycloak:x:0:root" >> /etc/group \
+    && echo "keycloak:x:1000:0:keycloak user:/opt/keycloak:/sbin/nologin" >> /etc/passwd
 
 COPY --from=build --chown=1000:0 /opt/keycloak /opt/keycloak
-
-RUN echo "keycloak:x:0:root" >> /etc/group && \
-    echo "keycloak:x:1000:0:keycloak user:/opt/keycloak:/sbin/nologin" >> /etc/passwd
-
 USER 1000
-
-EXPOSE 8080
-EXPOSE 8443
-
-ENTRYPOINT [ "/opt/keycloak/bin/kc.sh" ]
+EXPOSE 8080 8443
+ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]

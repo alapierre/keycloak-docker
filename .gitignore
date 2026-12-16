@@ -6,3 +6,6 @@
 *.iml
 out
 gen
+
+# Local environment file
+.env

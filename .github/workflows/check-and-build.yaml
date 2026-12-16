@@ -1,0 +1,181 @@
+name: Check upstream and release Keycloak
+
+on:
+  schedule:
+    - cron: '13 1,7,13,19 * * *'
+  workflow_dispatch:
+    inputs:
+      force_version:
+        description: 'Stable Keycloak version X.Y.Z (empty for latest)'
+        required: false
+        type: string
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keycloak-${{ github.event_name == 'push' && 'test' || github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: lapierre/keycloak
+  PLATFORMS: linux/amd64,linux/arm64
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      sha256: ${{ steps.plan.outputs.sha256 }}
+      base: ${{ steps.plan.outputs.base }}
+      build: ${{ steps.plan.outputs.build }}
+      latest: ${{ steps.plan.outputs.latest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: arm64
+      - name: Resolve Keycloak and verify the signed Java base
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_VERSION: ${{ inputs.force_version }}
+        run: bash .github/scripts/plan.sh
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/build.yaml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      sha256: ${{ needs.plan.outputs.sha256 }}
+      base: ${{ needs.plan.outputs.base }}
+
+  code-scanning:
+    needs: build
+    if: >-
+      !cancelled() && (needs.build.result == 'success' || needs.build.result == 'failure')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reports
+          path: reports
+      - uses: github/codeql-action/upload-sarif@faf3e3d1797bc5b1e86869552ce4a683cbc8d678 # v4.39.7
+        if: hashFiles(format('reports/{0}.sarif', matrix.arch)) != ''
+        with:
+          sarif_file: reports/${{ matrix.arch }}.sarif
+          category: trivy-keycloak-${{ matrix.arch }}
+
+  publish:
+    needs: [plan, build]
+    if: >-
+      github.repository == 'alapierre/keycloak-docker' &&
+      github.ref == 'refs/heads/master' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      release: ${{ steps.promote.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - run: sudo apt-get update && sudo apt-get install -y skopeo
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate
+          path: candidate
+      - name: Publish by digest, sign, verify and update aliases
+        id: promote
+        env:
+          CHANNEL: ${{ needs.plan.outputs.version }}
+          PROMOTE_LATEST: ${{ needs.plan.outputs.latest }}
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+        run: bash .github/scripts/publish.sh
+
+  github-release:
+    needs: [plan, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reports
+          path: reports
+      - name: Release the exact build with scan reports and SBOMs
+        env:
+          CHANNEL: ${{ needs.plan.outputs.version }}
+          PROMOTE_LATEST: ${{ needs.plan.outputs.latest }}
+          PUBLISHED: ${{ needs.publish.outputs.release }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/github-release.sh
+
+  dependency-track:
+    needs: [plan, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check optional Dependency-Track configuration
+        id: config
+        env:
+          DT_API_KEY: ${{ secrets.DT_API_KEY }}
+        run: |
+          if [[ -n $DT_API_KEY ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Set DT_API_KEY to enable Dependency-Track uploads"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.config.outputs.enabled == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.config.outputs.enabled == 'true'
+        with:
+          name: reports
+          path: reports
+      - name: Prepare CycloneDX 1.6 reports
+        if: steps.config.outputs.enabled == 'true'
+        env:
+          PUBLISHED: ${{ needs.publish.outputs.release }}
+        run: bash .github/scripts/prepare-dtrack.sh
+      - name: Upload to Dependency-Track
+        if: steps.config.outputs.enabled == 'true'
+        env:
+          DT_API_KEY: ${{ secrets.DT_API_KEY }}
+          DT_PARENT_UUID: ${{ vars.DT_PARENT_UUID }}
+          PROMOTE_LATEST: ${{ needs.plan.outputs.latest }}
+        run: bash .github/scripts/dependency-track.sh
