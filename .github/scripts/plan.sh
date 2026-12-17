@@ -73,8 +73,9 @@ if [[ $GITHUB_EVENT_NAME == schedule ]]; then
         fi
         if [[ -z $reason ]]; then
             for platform in ${PLATFORMS//,/ }; do
+                manifest_digest=$(platform_digest "$platform" <<< "$index")
                 updates=$(docker run --rm --platform "$platform" --pull=always --user 0 \
-                    --entrypoint /bin/sh "$current" -ec 'apk update >/dev/null; apk version -l "<"' |
+                    --entrypoint /bin/sh "$IMAGE@$manifest_digest" -ec 'apk update >/dev/null; apk version -l "<"' |
                     awk '$2 == "<" {print}')
                 if [[ -n $updates ]]; then
                     echo "$updates"
