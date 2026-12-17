@@ -23,6 +23,7 @@ dist=$(jq -er '.annotations["io.keycloak.distribution.sha256"]' reports/index.js
 repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
 notes="$RUNNER_TEMP/release.md"
 cat > "$notes" <<EOF
+- **Release reason** ${RELEASE_REASON:?Missing release reason from plan}
 - **Image** [\`$IMAGE:$tag\`](https://hub.docker.com/r/$IMAGE/tags?name=$tag)
 - **Aliases at publication** $aliases
 - **Upstream** [Keycloak $version](https://github.com/keycloak/keycloak/releases/tag/$version)

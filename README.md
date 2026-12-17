@@ -48,7 +48,9 @@ Brak zmian oznacza pominięcie budowania i publikacji.
 5. Udane wydanie aktualizuje tag wersji, np. `:26.8.3`, a dla bieżącego
    wydania upstream również `:latest`. Ręczne wydanie starszej wersji nie
    zmienia `:latest`. Każda przebudowa dostaje osobny [GitHub Release](https://github.com/alapierre/keycloak-docker/releases)
-   i tag Git wskazujący commit użyty do budowy. Załącznikami są indeks OCI,
+   i tag Git wskazujący commit użyty do budowy. Opis wydania podaje powód
+   przebudowy. Gdy wywołały ją aktualizacje APK, pokazuje do pięciu dostępnych
+   aktualizacji na pierwszej platformie, na której je wykryto. Załącznikami są indeks OCI,
    raporty Trivy i SBOM CycloneDX dla obu architektur. Tag Git tworzony przez
    GitHub nie ma osobistego podpisu GPG autora.
 

@@ -34,6 +34,7 @@ jobs:
       sha256: ${{ steps.plan.outputs.sha256 }}
       base: ${{ steps.plan.outputs.base }}
       build: ${{ steps.plan.outputs.build }}
+      reason: ${{ steps.plan.outputs.reason }}
       latest: ${{ steps.plan.outputs.latest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -140,6 +141,7 @@ jobs:
           CHANNEL: ${{ needs.plan.outputs.version }}
           PROMOTE_LATEST: ${{ needs.plan.outputs.latest }}
           PUBLISHED: ${{ needs.publish.outputs.release }}
+          RELEASE_REASON: ${{ needs.plan.outputs.reason }}
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/github-release.sh
 
